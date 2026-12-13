@@ -87,4 +87,10 @@
      hx-swap="innerHTML">
   {% include "partials/base_table.html" %}
 </div>
+
+<div class="card" id="fu-card"
+     hx-get="/base/fu/status" hx-trigger="fuUpdated from:body"
+     hx-swap="innerHTML">
+  {% include "partials/fu_card.html" %}
+</div>
 {% endblock %}

@@ -265,6 +265,7 @@ input[type="file"] {
   color: var(--md-sys-color-on-surface-variant);
 }
 .chip.b-base { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+.chip.b-base_fu { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
 .chip.b-publish { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
 .chip.b-console, .chip.b-upload { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .chip.b-migrate { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }

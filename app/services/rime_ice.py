@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 
-from .store import AddItem, FileStore
+from .store import BASE_SOURCES, AddItem, FileStore
 
 MAIN_DICT = "rime_ice.dict.yaml"
 # import_tables 段：行内形式 [..] 或下面跟着若干缩进行（条目/注释都算段内）
@@ -50,11 +50,12 @@ def _label(table: str) -> str:
 
 
 def managed_tables(store: FileStore) -> list[str]:
-    """自管词库条目（cn_dicts/<名> 路径形），基座来源不算。"""
+    """自管词库条目（cn_dicts/<名> 路径形），基座类来源（base/base_fu）不算。"""
     out: list[str] = []
     for rel, meta in sorted(store.manifest()["files"].items()):
         m = re.fullmatch(r"(cn_dicts/.+)\.dict\.yaml", rel)
-        if m and meta.get("source") != "base" and m.group(1) not in out:
+        if (m and meta.get("source") not in BASE_SOURCES
+                and m.group(1) not in out):
             out.append(m.group(1))
     return out
 

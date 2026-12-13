@@ -21,12 +21,12 @@ from .services.store import FileStore
 from .services.upstream import BaseManager
 from .services.userdb import UserDbStore
 
-SERVER_VERSION = "2.1.1"
+SERVER_VERSION = "2.2.0"
 
 
 def api_bp(
     store: FileStore, userdb: UserDbStore, upstream: BaseManager,
-    token_ok, record_use, data_root: Path,
+    fu_source, token_ok, record_use, data_root: Path,
 ) -> Blueprint:
     bp = Blueprint("api", __name__, url_prefix="/api")
     started = time.time()
@@ -188,6 +188,8 @@ def api_bp(
                 "sources": stats["sources"],
                 "devices": len(userdb.devices()),
                 "base": upstream.status(),
+                # v2.2 纯新增节：辅码源状态（源 url + 在库文件元数据）
+                "base_fu": fu_source.status(),
             }
         )
 

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import yaml
 
 from . import custom_yaml
+from .store import BASE_SOURCES
 
 
 @dataclass(frozen=True)
@@ -174,9 +175,10 @@ def option_map(spec: TargetSpec) -> dict[str, Option]:
 # ---- 基座默认值与方案清单 -----------------------------------------------------
 
 def base_yaml_data(store, rel: str) -> dict:
-    """读基座 yaml（如 default.yaml）为 dict；不存在/解析失败返回 {}。"""
+    """读基座 yaml（如 default.yaml）为 dict；不存在/解析失败返回 {}。
+    基座类来源（base/base_fu）的文件都可作为表单默认值来源。"""
     meta = store.manifest()["files"].get(rel)
-    if not meta or meta.get("source") != "base":
+    if not meta or meta.get("source") not in BASE_SOURCES:
         return {}
     path = store.get_path(rel)
     if path is None:

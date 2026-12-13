@@ -24,6 +24,15 @@ DEFAULTS: dict = {
         "auto_update": False,
         "cron": "0 4 * * *",
     },
+    "base_fu": {
+        # 辅码源：魔然上游拆分数据 raw 直连（不建 git 仓库），服务器转换为
+        # zrm_fu.dict.yaml 后以 base_fu 来源入库；url 指向 moran_chai.txt，
+        # 同目录的 chars.txt 由 FuSource 按约定派生。自动更新默认关。
+        "url": "https://raw.githubusercontent.com/rimeinn/rime-moran/main"
+               "/components/chars/source/moran_chai.txt",
+        "auto_update": False,
+        "cron": "",
+    },
     "limits": {
         "max_upload_mb": 512,
     },
@@ -126,6 +135,43 @@ class Settings:
         with self._lock:
             self.data["base"]["auto_update"] = bool(enabled)
             self.data["base"]["cron"] = cron
+        self.save()
+
+    # ---- 辅码源（base_fu）：镜像 base 三件套 -------------------------------
+
+    @property
+    def base_fu_url(self) -> str:
+        return self.data["base_fu"]["url"]
+
+    @property
+    def base_fu_auto_update(self) -> bool:
+        return bool(self.data["base_fu"].get("auto_update"))
+
+    @property
+    def base_fu_cron(self) -> str:
+        return str(self.data["base_fu"].get("cron", ""))
+
+    def set_base_fu_url(self, url: str) -> None:
+        url = (url or "").strip().rstrip("/")
+        if not (url.startswith("https://") or url.startswith("http://")):
+            raise ValueError("数据源地址必须是 http(s):// 开头")
+        with self._lock:
+            self.data["base_fu"]["url"] = url
+        self.save()
+
+    def set_base_fu_schedule(self, enabled: bool, cron: str) -> None:
+        """保存辅码源自动更新开关与 cron 表达式；开启时表达式必须合法。"""
+        cron = (cron or "").strip()
+        if enabled:
+            try:
+                from croniter import croniter
+
+                croniter(cron)  # 仅校验格式
+            except Exception as e:
+                raise ValueError(f"cron 表达式无效：{cron or '（空）'}") from e
+        with self._lock:
+            self.data["base_fu"]["auto_update"] = bool(enabled)
+            self.data["base_fu"]["cron"] = cron
         self.save()
 
     # ---- API token（可多个，设备页管理） -----------------------------------

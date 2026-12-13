@@ -4,28 +4,35 @@
 
 rime-sync v2 是个人 Rime 输入法生态的分发服务器，技术栈为 Flask + Waitress +
 Jinja2 + htmx（单文件 vendored）。核心边界只有一条：**只管理文件，不执行任何
-代码**——v1 的脚本执行、remote_sync 编排已全部裁剪，不要以任何形式加回。
+用户代码**——v1 的脚本执行、remote_sync 编排已全部裁剪，不要以任何形式加回。
+这条边界禁的是**用户自定义脚本的执行与编排功能**；服务器自身固定的数据管道
+（如辅码源的抓取 + 确定性转换，见 fu_source.py）是正常服务端逻辑，不算越界。
 
 统一文件模型是整个设计的核心：一切分发内容都是 `store/files/` 下的文件加一份
 `store/manifest.json`（path/sha3-256/size/mtime/version/source），客户端只对
 manifest 做差量。不要再引入 dict/full_sync/config 之类按内容类型划分的多套
 同步端点。
 
-`source` 字段即 overlay 归属：`base` 为上游基座，`publish` 来自 rime_dict，
-`console`/`upload` 来自控制台，`migrate` 来自旧数据迁移。基座重建
-（`FileStore.rebuild_base`）只覆盖 base 来源，其余来源受保护，除非显式 force。
+`source` 字段即 overlay 归属：`base` 为上游 git 基座，`base_fu` 为辅码源
+（魔然数据转换入库），`publish` 来自 rime_dict，`console`/`upload` 来自
+控制台，`migrate` 来自旧数据迁移。基座类来源全集收口在 `store.py` 的
+`BASE_SOURCES = ("base", "base_fu")`——词库文件页/开关页的排除、基座页分表、
+配置编辑器的「会被基座更新覆盖」警示都按它判断，不要再写裸的
+`source == "base"`。基座重建（`FileStore.rebuild_base`）只覆盖 base 来源
+（`SOURCE_BASE`），其余来源受保护，除非显式 force；辅码源 base_fu 不参与
+git 重建，只由 FuSource 更新。
 
 文档与注释使用中文。Python 3.12+（tar 解压用 `filter='data'`）。
 有 pytest 测试套件（`tests/`），改动后运行：
-`.venv/Scripts/python -m pytest tests -q`。
+`.venv/bin/python -m pytest tests -q`（Windows 把 bin 换成 Scripts）。
 
-## 当前状态与待办（2026-11-04）
+## 当前状态与待办（2026-12-13）
 
-- v2 已落地并完成多轮控制台迭代（基座白名单、页面拆分、cron 自动更新、
-  `.custom.yaml` 配置表单、词库开关与预设定制文件），`main`，pytest 128 用例
-  全绿。
+- v2.2 已落地「基座页双上游」：rime-ice git 基座之外新增**辅码源**（base_fu）——
+  服务器 raw 直连魔然上游拆分数据，纯函数转换出 `zrm_fu.dict.yaml` 入库，
+  基座页一键更新 + 可选 cron + 引导键设置卡。`main`，pytest 170 用例全绿。
 - 控制台有「关于」页与侧边栏常驻版本号（`/about`）。版本号是 `app/api.py`
-  的 `SERVER_VERSION` 常量，当前 `2.1.1`，约定随功能更新手动 bump；**不随发
+  的 `SERVER_VERSION` 常量，当前 `2.2.0`，约定随功能更新手动 bump；**不随发
   版 tag**，除非主人点名（2026-11-04 主人明示：不喜欢 tag 堆积，老版本对其
   无用）；`/api/health`
   的 `server_version` 字段被 `rime_sync_cli status` 消费，改名需同步客户端。
@@ -47,13 +54,15 @@ python run.py     # 监听 config/server.json 的 host/port（沿用旧配置即
 ## 服务组件
 
 入口是 `run.py` → `app/create_app()`。各服务对象（store/userdb/upstream/
-settings/scheduler）挂在 `app.extensions` 上，测试直接取用；测试里 create_app
-传 `run_scheduler=False`，避免后台线程搅局。
+fu_source/settings/scheduler+fu_scheduler）挂在 `app.extensions` 上，测试直接
+取用；测试里 create_app 传 `run_scheduler=False`，避免后台线程搅局。
 
 ### store.py（统一文件库）
 
 `app/services/store.py` 的 FileStore：全部变更走 `self._lock` 加 manifest 原子
 写（tmp + replace），每次批次最多 revision 加一；sha3 相同即 unchanged（幂等）。
+来源常量 `SOURCE_BASE = "base"` 与 `BASE_SOURCES = ("base", "base_fu")` 也定义
+在这里，全仓的来源判断一律引用它们。
 
 ### api.py（8 个端点）
 
@@ -85,10 +94,37 @@ htmx:afterRequest 监听解码后弹 toast）。若有新代码往响应头塞�
 `set_repo_url`（改远端）与 `reclone`（删目录重克隆，历史分叉时的逃生通道）
 都在这里。
 
-### scheduler.py（基座自动更新）
+### fu_source.py（辅码源，base_fu）
 
-`app/services/scheduler.py`：daemon 线程，cron 表达式驱动
-（`settings.base.auto_update` 加 `base.cron`，默认关；「上游基座」页开启）。
+`app/services/fu_source.py`：与 git 基座并列的第二上游。raw 直连魔然上游
+（`rimeinn/rime-moran` main 分支）两个数据文件——settings.base_fu.url 指向
+moran_chai.txt，chars.txt 按同目录约定派生——**不建 git 仓库**，不碰
+`rebuild_base`。纯函数 `convert(chai_text, chars_text)` 是确定性转换
+（版本取 `# Last-Modified-Date:` 注释行，不调 GitHub API；输出只取决于输入，
+2026-12-13 现场验证与现网表逐字节一致，sha3-256 前缀 d0aef349）。
+`FuSource.update_now()` 抓取 → 转换 → `add_many(source="base_fu")` 落库；
+成功/失败都写 `activity("fu-source", ...)`，失败不落库并抛 `FuError`
+（路由转 toast，调度转 last 结果）。抓取用标准库 urllib（超时 60s），
+`self.fetch` 是测试注入点（单测不联网）。
+
+- `zrm_fu.dict.yaml` 留清单根目录：**不进 cn_dicts/**，与 import_tables
+  联动、`/api/publish` 零交集；
+- add_many 无来源保护 → 现网 upload 来源的旧散件被首次更新自动接管为
+  base_fu，这是预期迁移行为；
+- `zrm_fu.schema.yaml` 与 `double_pinyin.custom.yaml` 不归自动更新管；
+- 引导键：`validate_guide_key`（恰好一字符，禁 ASCII 字母数字/反引号/引号/
+  反斜杠/空白）加 `apply_guide_key`——**行级替换** double_pinyin.custom.yaml
+  的 `search/key` 与 `speller/alphabet`（26 小写+26 大写+`+引导键），
+  不走 custom_yaml 序列化（safe_dump 会丢全部注释），注释原样保留；
+  保存翻 source=console。
+
+### scheduler.py（自动更新调度，一核两实例）
+
+`app/services/scheduler.py`：daemon 线程，cron 表达式驱动。同一套
+`BaseUpdateScheduler` 实例化两份（`app/__init__.py` 装配）：rime-ice 基座走
+默认路径（`settings.base.auto_update` + `base.cron`，activity kind
+base-auto），辅码源经构造注入 `get_enabled/get_cron`（`base_fu.*`）与
+`run=FuSource.run_scheduled`（activity kind fu-source，由 FuSource 自记）。
 纯逻辑 `check_once(now)` 与线程分离，测试注入时间；不追欠账，失败只记
 activity 不抛出。cron 字段按服务器本地墙钟解析——裸 epoch 直接喂 croniter
 会被按 UTC 匹配（凌晨两点变上午十点），须先转本地 aware datetime。git 拉取
@@ -138,8 +174,10 @@ activity 不抛出。cron 字段按服务器本地墙钟解析——裸 epoch �
 
 ### 页面拆分
 
-词库文件页只显示非 base 来源（自定义内容）；上游基座页是基座文件全览
-（搜索加下载/删除）。两页互相留了跳转提示。
+词库文件页只显示非基座类来源（base/base_fu 同等排除，自定义内容）；上游基座
+页是双上游全览：rime-ice 区（git 基座状态/更新/白名单文件表）+ 辅码区
+（partials/fu_card.html：状态/立即更新/cron/引导键，fuUpdated 事件整卡自刷新，
+`/base/fu/status` 局部路由）。两页互相留了跳转提示。
 
 ### versions.py（版本展示）
 
@@ -185,8 +223,8 @@ weasel/squirrel 与 trime 主题只有这种；只读开头 8KB）。备注版�
 ## 验证改动
 
 ```bash
-.venv/Scripts/python -m pytest tests -q          # 单测
-.venv/Scripts/python run.py &                    # 手动起服务
+.venv/bin/python -m pytest tests -q    # 单测（Windows: .venv/Scripts/python）
+.venv/bin/python run.py &              # 手动起服务
 curl http://localhost:10032/api/health
 ```
 

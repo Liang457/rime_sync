@@ -10,9 +10,10 @@ manifest 结构：
                     "version": str, "source": str}
   }
 }
-source 语义：base=上游基座 / publish=rime_dict 发布 / console=控制台 /
-upload=控制台上传 / migrate=旧数据迁移。source 即 overlay 归属——基座重建时
-非 base 来源的文件受保护不被覆盖。
+source 语义：base=上游 git 基座 / base_fu=辅码源（魔然数据转换入库）/
+publish=rime_dict 发布 / console=控制台 / upload=控制台上传 /
+migrate=旧数据迁移。source 即 overlay 归属——基座重建时非 base 来源的
+文件受保护不被覆盖。
 """
 from __future__ import annotations
 
@@ -28,6 +29,14 @@ from pathlib import Path
 
 from ..hash_utils import hash_tag, sha3_256_bytes, sha3_256_file
 from ..safe_path import safe_relpath
+
+# git 基座来源：rebuild_base 只覆盖/清退这一源（辅码源 base_fu 不参与 git 重建）
+SOURCE_BASE = "base"
+# 辅码源来源：FuSource 更新的文件（zrm_fu.dict.yaml）专用
+SOURCE_BASE_FU = "base_fu"
+# 基座类来源全集：词库文件页/开关页把两者同等视为「基座内容」排除，
+# 基座页按源分表展示；配置编辑器的「会被基座更新覆盖」警示也按它判断。
+BASE_SOURCES = (SOURCE_BASE, SOURCE_BASE_FU)
 
 
 @dataclass
@@ -203,15 +212,15 @@ class FileStore:
             changed = False
             for rel in sorted(incoming):
                 old = self._manifest["files"].get(rel)
-                if old and old.get("source") != "base" and not force:
+                if old and old.get("source") != SOURCE_BASE and not force:
                     report["skipped"].append(
                         {"path": rel, "reason": f"已被 {old.get('source')} 占用"}
                     )
                     continue
                 tag, size = self._write_file(rel, incoming[rel])
                 if old and old["sha3"] == tag:
-                    if old.get("source") != "base" or old.get("version") != version:
-                        old["source"] = "base"
+                    if old.get("source") != SOURCE_BASE or old.get("version") != version:
+                        old["source"] = SOURCE_BASE
                         old["version"] = version
                         changed = True
                     report["unchanged"] += 1
@@ -222,12 +231,12 @@ class FileStore:
                         "size": size,
                         "mtime": self._disk_path(rel).stat().st_mtime,
                         "version": version,
-                        "source": "base",
+                        "source": SOURCE_BASE,
                     }
                     changed = True
             for rel in [
                 r for r, m in self._manifest["files"].items()
-                if m.get("source") == "base" and r not in incoming
+                if m.get("source") == SOURCE_BASE and r not in incoming
             ]:
                 path = self._disk_path(rel)
                 if path.is_file():

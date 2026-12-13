@@ -9,7 +9,7 @@
   {% if saved %}<span class="chip ok">已保存 · revision {{ revision }}</span>{% endif %}
 </div>
 
-{% if meta.source == 'base' %}
+{% if is_base %}
 <div class="banner">基座文件：直接修改会在基座更新时被上游覆盖。定制请写到对应的
   <span class="mono">*.custom.yaml</span> 补丁（左侧「常用定制」分组）。
   {% if preset_custom %}

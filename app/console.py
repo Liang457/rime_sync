@@ -22,7 +22,14 @@ from flask import (
 from .api import SERVER_VERSION
 from .safe_path import safe_relpath
 from .services import config_options, custom_yaml, rime_ice, versions
-from .services.store import AddItem, FileStore
+from .services.fu_source import (
+    GUIDE_KEY_FILE,
+    FuError,
+    FuSource,
+    apply_guide_key,
+    validate_guide_key,
+)
+from .services.store import AddItem, BASE_SOURCES, SOURCE_BASE, SOURCE_BASE_FU, FileStore
 from .services.upstream import BaseManager, GitError
 from .services.userdb import UserDbStore
 
@@ -141,11 +148,11 @@ def console_bp(
 
     def file_rows(prefix: str = "all", source: str = "all", q: str = "",
                   include_base: bool = False) -> list[dict]:
-        """词库文件页行数据。base 来源（rime-ice 基座）不属于本页——
-        基座文件的全览在「上游基座」页，这里默认只看自定义内容。"""
+        """词库文件页行数据。基座类来源（base=git 基座、base_fu=辅码源）不属于
+        本页——它们的全览在「上游基座」页，这里默认只看自定义内容。"""
         rows = []
         for rel, meta in sorted(store.manifest()["files"].items()):
-            if not include_base and meta.get("source") == "base":
+            if not include_base and meta.get("source") in BASE_SOURCES:
                 continue
             top = rel.split("/", 1)[0] if "/" in rel else "（根目录）"
             if prefix == "root":
@@ -175,6 +182,7 @@ def console_bp(
         usage = shutil.disk_usage(data_root)
         uptime_s = round(time.time() - float(current_app.config.get(
             "STARTED", time.time())), 1)
+        fu = current_app.extensions["fu_source"]
         return render_template(
             "dashboard.html",
             stats=stats,
@@ -183,6 +191,7 @@ def console_bp(
             activity=store.recent_activity(12),
             disk={"free": usage.free, "total": usage.total},
             base_status=upstream.status(),
+            fu_status=fu.status(),
             uptime_s=uptime_s,
         )
 
@@ -211,7 +220,7 @@ def console_bp(
     def _prefix_options() -> list[str]:
         tops = set()
         for rel, meta in store.manifest()["files"].items():
-            if meta.get("source") == "base":
+            if meta.get("source") in BASE_SOURCES:
                 continue
             if "/" in rel:
                 tops.add(rel.split("/", 1)[0])
@@ -220,7 +229,7 @@ def console_bp(
         return ordered
 
     def _source_options() -> list[str]:
-        return [s for s in store.stats()["sources"] if s != "base"]
+        return [s for s in store.stats()["sources"] if s not in BASE_SOURCES]
 
     @bp.route("/files")
     def files_page():
@@ -383,8 +392,9 @@ def console_bp(
         content = disk.read_text(encoding="utf-8", errors="replace") if disk else ""
         ctx = {"path": path, "content": content, "meta": meta, "saved": saved,
                "ver": _version_view(path, meta),
-               "revision": store.revision, "preset_custom": None}
-        if meta.get("source") == "base":
+               "revision": store.revision, "preset_custom": None,
+               "is_base": meta.get("source") in BASE_SOURCES}
+        if meta.get("source") in BASE_SOURCES:
             # 基座文件对应的定制补丁还没建 → 警示条里给一键创建入口
             stem = re.sub(r"(\.dict)?\.yaml$", "", path)
             candidate = f"{stem}.custom.yaml"
@@ -595,12 +605,14 @@ def console_bp(
         return respond("partials/editor.html", _editor_ctx(path, saved=True),
                        f"已覆盖 {path}")
 
-    # ---- 上游基座（rime-ice 基座文件的全览入口） ------------------------------
+    # ---- 上游基座（rime-ice 基座 + 辅码源，双上游全览入口） --------------------
 
-    def _base_rows(q: str = "") -> list[dict]:
+    def _base_rows(q: str = "", source: str = SOURCE_BASE) -> list[dict]:
+        """基座页文件行：按来源精确过滤（base=git 基座 / base_fu=辅码源），
+        两源各渲染一张表。"""
         rows = []
         for rel, meta in sorted(store.manifest()["files"].items()):
-            if meta.get("source") != "base":
+            if meta.get("source") != source:
                 continue
             if q and q.lower() not in rel.lower():
                 continue
@@ -613,6 +625,18 @@ def console_bp(
             })
         return rows
 
+    def _fu_ctx() -> dict:
+        """辅码区上下文：FuSource 状态 + fu 调度态 + 最近一次 fu-source 动态
+        + 辅码源文件表行。变量名带 fu_ 前缀，避免与 rime-ice 区的 schedule
+        等模板变量撞名。"""
+        fu: FuSource = current_app.extensions["fu_source"]
+        fu_schedule = current_app.extensions["fu_scheduler"].status()
+        fu_last = next((a for a in store.recent_activity(50)
+                        if a.get("kind") == "fu-source"), None)
+        fu_rows = _base_rows("", SOURCE_BASE_FU)
+        return {"fu": fu.status(), "fu_schedule": fu_schedule,
+                "fu_last": fu_last, "fu_rows": fu_rows}
+
     @bp.route("/base")
     def base_page():
         q = request.args.get("q", "")
@@ -621,16 +645,75 @@ def console_bp(
             status=upstream.status(),
             origin=upstream.current_origin(),
             schedule=current_app.extensions["scheduler"].status(),
-            base_rows=_base_rows(q),
+            base_rows=_base_rows(q, SOURCE_BASE),
             q=q,
+            **_fu_ctx(),
         )
 
     @bp.route("/base/table")
     def base_table():
         q = request.args.get("q", "")
         return render_template("partials/base_table.html",
-                               base_rows=_base_rows(q), status=upstream.status(),
+                               base_rows=_base_rows(q, SOURCE_BASE),
+                               status=upstream.status(),
                                q=q)
+
+    @bp.route("/base/fu/status")
+    def base_fu_status():
+        """辅码区卡片局部刷新（fuUpdated 事件触发）。"""
+        return respond("partials/fu_card.html", _fu_ctx())
+
+    @bp.route("/base/fu/update", methods=["POST"])
+    def base_fu_update():
+        """立即更新辅码源：抓取魔然上游 → 转换 → zrm_fu.dict.yaml 入库。"""
+        fu: FuSource = current_app.extensions["fu_source"]
+        try:
+            r = fu.update_now()
+        except FuError as e:
+            return "", 200, toast(f"辅码源更新失败：{e}", "err", fuUpdated={})
+        msg = (f"辅码源更新完成：{r['version']}，{r['rows']} 条"
+               + ("（内容无变化）" if not r["changed"] else ""))
+        return "", 200, toast(msg, fuUpdated={})
+
+    @bp.route("/base/fu/schedule", methods=["POST"])
+    def base_fu_schedule_set():
+        """辅码源自动更新开关 + cron 表达式。"""
+        enabled = request.form.get("enabled") == "on"
+        cron = request.form.get("cron", "")
+        try:
+            settings.set_base_fu_schedule(enabled, cron)
+        except ValueError as e:
+            return "", 200, toast(str(e), "err")
+        current_app.extensions["fu_scheduler"].reconfigure()
+        return "", 200, toast(
+            f"辅码源自动更新已{'开启，按 cron 排期' if enabled else '关闭'}",
+            fuUpdated={})
+
+    @bp.route("/base/fu/key", methods=["POST"])
+    def base_fu_key():
+        """辅码引导键：行级改写 double_pinyin.custom.yaml 的 search/key 与
+        speller/alphabet，注释原样保留；来源翻为 console（与 default/weasel
+        等定制一致，基座更新不覆盖）。"""
+        try:
+            key = validate_guide_key(request.form.get("key", ""))
+        except ValueError as e:
+            return "", 200, toast(str(e), "err")
+        meta = store.manifest()["files"].get(GUIDE_KEY_FILE)
+        if meta is None:
+            return "", 200, toast(
+                f"文件库里没有 {GUIDE_KEY_FILE}，请先在「配置管理」页创建", "err")
+        disk = store.get_path(GUIDE_KEY_FILE)
+        text = disk.read_text(encoding="utf-8", errors="replace") if disk else ""
+        try:
+            new_text = apply_guide_key(text, key)
+        except ValueError as e:
+            return "", 200, toast(str(e), "err")
+        store.add_many(
+            [AddItem(GUIDE_KEY_FILE, new_text.encode("utf-8"),
+                     source="console", version="")],
+            detail=f"控制台设置辅码引导键 {key}",
+        )
+        return "", 200, toast(f"引导键已设为 {key}，设备同步部署后生效", fuUpdated={})
 
     @bp.route("/base/repo", methods=["POST"])
     def base_repo_set():

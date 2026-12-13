@@ -15,6 +15,10 @@
     <div class="label">上游基座{% if base_status.cloned %} · {{ base_status.commit[:18] }}…{% else %}（未克隆）{% endif %}</div>
   </div>
   <div class="stat">
+    <div class="num">{% if fu_status.present %}{{ fu_status.version or '—' }}{% else %}—{% endif %}</div>
+    <div class="label">辅码源{% if fu_status.present %} · {{ fu_status.size | human_size }}{% else %}（未入库）{% endif %}</div>
+  </div>
+  <div class="stat">
     <div class="num">{{ (uptime_s / 3600) | round(1) }} <small>小时</small></div>
     <div class="label">运行时长</div>
   </div>

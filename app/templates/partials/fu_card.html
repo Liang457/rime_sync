@@ -1,0 +1,66 @@
+{# 辅码源（base_fu）：抓取魔然上游 → 纯函数转换 → zrm_fu.dict.yaml 入库。
+   fuUpdated 事件触发整卡自刷新（状态 + cron + 引导键 + 文件表一并更新）。 #}
+<h2 class="md-typescale-title-medium">辅码源 · 自然码两键辅码（base_fu）</h2>
+<div class="form-row" style="justify-content:space-between">
+  <div>
+    <div class="mono">{{ fu.url }}</div>
+    <div class="muted small">
+      {% if fu.present %}
+        在库 · <span class="chip b-base_fu">base_fu</span> · 版本 {{ fu.version or '--' }}
+        · {{ fu.size | human_size }} · <span class="mono">{{ fu.sha3[:20] }}</span>
+      {% else %}
+        尚未入库——点「抓取并生成」拉取魔然上游数据，转换出
+        <span class="mono">zrm_fu.dict.yaml</span>（base_fu 来源，留根目录）
+      {% endif %}
+    </div>
+    <div class="muted small">
+      当前引导键：<span class="mono">{{ fu.guide_key or '--' }}</span>
+      （写入 <span class="mono">double_pinyin.custom.yaml</span>）
+      {% if fu_last %} · 上次（{{ fu_last.time }}）{{ fu_last.detail }}{% endif %}
+    </div>
+  </div>
+  <form class="form-row" hx-post="/base/fu/update" hx-swap="none">
+    <md-filled-button type="submit">{{ '更新辅码表' if fu.present else '抓取并生成' }}</md-filled-button>
+  </form>
+</div>
+<form class="form-row" style="margin-top:14px" hx-post="/base/fu/schedule" hx-swap="none">
+  <label class="small muted">自动更新
+    <input type="checkbox" name="enabled" class="file-input-plain"
+           {{ 'checked' if fu_schedule.enabled }}>
+  </label>
+  <md-outlined-text-field name="cron" label="cron 表达式（服务器本地时间）"
+                          value="{{ fu_schedule.cron }}" style="width:180px"></md-outlined-text-field>
+  <md-filled-button type="submit">保存计划</md-filled-button>
+  <span class="muted small">
+    {% if fu_schedule.enabled %}
+      {% if fu_schedule.cron_ok is false %}
+        <span class="chip err">cron 表达式无效，暂不执行</span>
+      {% else %}
+        下次执行：{{ fu_schedule.next_run | epoch_fmt }}
+      {% endif %}
+    {% else %}当前关闭{% endif %}
+    {% if fu_schedule.last %}
+      · 上次（{{ fu_schedule.last.time }}）：
+      {% if fu_schedule.last.ok %}{{ fu_schedule.last.detail }}{% else %}
+        <span class="error-text">{{ fu_schedule.last.detail }}</span>{% endif %}
+    {% endif %}
+  </span>
+</form>
+<div class="muted small" style="margin-top:8px">
+  辅码源不走 git：服务器 raw 直连魔然上游两个数据文件，确定性转换后入库
+  （<span class="mono">sha3</span> 不变即无变化，设备不下载）。自动更新按 cron
+  到点执行与上方按钮相同的流程；失败只记入活动历史。
+</div>
+<form class="form-row" style="margin-top:14px" hx-post="/base/fu/key" hx-swap="none">
+  <md-outlined-text-field name="key" label="辅码引导键（单个符号）"
+                          value="{{ fu.guide_key }}" style="width:200px"></md-outlined-text-field>
+  <md-filled-button type="submit">保存引导键</md-filled-button>
+  <span class="muted small">改写 <span class="mono">double_pinyin.custom.yaml</span> 的
+    <span class="mono">search/key</span> 与 <span class="mono">speller/alphabet</span>
+    （注释保留）；不能是字母/数字/反引号/引号/空白</span>
+</form>
+
+<div class="muted small" style="margin:14px 0 8px">辅码源文件（base_fu 来源）：</div>
+{% with base_rows = fu_rows, empty_hint = '还没有 base_fu 来源文件——点「抓取并生成」生成 zrm_fu.dict.yaml' %}
+  {% include "partials/base_table.html" %}
+{% endwith %}

@@ -1,3 +1,4 @@
+{% set empty_hint = empty_hint or '暂无 base 来源文件——更新基座后这里会出现 rime-ice 的运行时文件' %}
 <table>
   <thead>
     <tr><th>路径</th><th>版本</th><th>大小</th><th>SHA3（前 20）</th><th></th></tr>
@@ -18,7 +19,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="5" class="empty">暂无 base 来源文件——更新基座后这里会出现 rime-ice 的运行时文件</td></tr>
+    <tr><td colspan="5" class="empty">{{ empty_hint }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
