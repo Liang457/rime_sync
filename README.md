@@ -128,3 +128,9 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt -r require
 - [rime_sync_cli](https://github.com/Liang457/rime_sync_cli)——同步专用 CLI
   客户端（v2 协议）。
 - 上游：[rime-ice](https://github.com/iDvel/rime-ice)（基座，只读）。
+
+## 许可
+
+[AGPL-3.0-or-later](LICENSE)，Copyright © 2026 Cool-GK。提交 `f1c21ac` 及之前的版本按
+MIT 发布，此后按 AGPL-3.0-or-later。服务器分发与缓存的词库、方案等数据文件沿用
+各自的许可，不在本协议范围内。
