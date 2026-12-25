@@ -134,3 +134,5 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt -r require
 [AGPL-3.0-or-later](LICENSE)，Copyright © 2026 Cool-GK。提交 `f1c21ac` 及之前的版本按
 MIT 发布，此后按 AGPL-3.0-or-later。服务器分发与缓存的词库、方案等数据文件沿用
 各自的许可，不在本协议范围内。
+
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
